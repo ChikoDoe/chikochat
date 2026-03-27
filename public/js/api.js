@@ -1,16 +1,28 @@
-// API Communication Module
+// api.js - Use server proxy for API calls
 let currentStreamingController = null;
 let isStreaming = false;
+let apiConfig = null;
 
-// Send message to Claude API with streaming
-async function sendMessageToAPI(messages, onChunk, onComplete, onError) {
-    // Check if API key is configured
-    if (!window.ENV.API_KEY || window.ENV.API_KEY === 'your_api_key_here') {
-        onError('API key not configured. Please set your API key in .env file and run install script again.');
-        return;
-    }
+// Load config from server (without API key)
+async function loadConfig() {
+    if (apiConfig) return apiConfig;
     
-    // Cancel any ongoing stream
+    try {
+        const response = await fetch('/api/config');
+        apiConfig = await response.json();
+        return apiConfig;
+    } catch (error) {
+        console.error('Failed to load config:', error);
+        return {
+            BASE_URL: 'https://api.anthropic.com',
+            MODEL: 'claude-3-5-sonnet-20241022',
+            MAX_TOKENS: 2048
+        };
+    }
+}
+
+// Send message via server proxy
+async function sendMessageToAPI(messages, onChunk, onComplete, onError) {
     if (currentStreamingController) {
         currentStreamingController.abort();
     }
@@ -18,32 +30,16 @@ async function sendMessageToAPI(messages, onChunk, onComplete, onError) {
     currentStreamingController = new AbortController();
     isStreaming = true;
     
-    // Prepare messages for API
-    const apiMessages = messages.map(msg => ({
-        role: msg.role,
-        content: msg.content
-    }));
-    
     try {
-        const response = await fetch(`${window.ENV.BASE_URL}/v1/messages`, {
+        const response = await fetch('/api/chat', {
             method: 'POST',
-            headers: {
-                'x-api-key': window.ENV.API_KEY,
-                'anthropic-version': '2023-06-01',
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                model: window.ENV.MODEL,
-                messages: apiMessages,
-                max_tokens: parseInt(window.ENV.MAX_TOKENS),
-                stream: true
-            }),
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ messages }),
             signal: currentStreamingController.signal
         });
         
         if (!response.ok) {
-            const errorData = await response.json();
-            throw new Error(errorData.error?.message || `API Error: ${response.status}`);
+            throw new Error(`HTTP ${response.status}`);
         }
         
         const reader = response.body.getReader();
@@ -77,7 +73,7 @@ async function sendMessageToAPI(messages, onChunk, onComplete, onError) {
                             onChunk(chunk);
                         }
                     } catch (e) {
-                        console.error('Error parsing SSE data:', e);
+                        // Ignore parse errors
                     }
                 }
             }
@@ -88,33 +84,18 @@ async function sendMessageToAPI(messages, onChunk, onComplete, onError) {
         currentStreamingController = null;
         
     } catch (error) {
-        if (error.name === 'AbortError') {
-            console.log('Stream cancelled');
-        } else {
-            onError(error.message || 'Failed to send message. Please try again.');
+        if (error.name !== 'AbortError') {
+            onError(error.message || 'Failed to send message');
         }
         isStreaming = false;
         currentStreamingController = null;
     }
 }
 
-// Cancel current stream
 function cancelStream() {
     if (currentStreamingController) {
         currentStreamingController.abort();
         currentStreamingController = null;
         isStreaming = false;
-    }
-}
-
-// Check if API is ready
-function isAPIConfigured() {
-    return window.ENV.API_KEY && window.ENV.API_KEY !== 'your_api_key_here';
-}
-
-// Show API warning if needed
-function checkAPIWarning() {
-    if (!isAPIConfigured()) {
-        console.warn('API key not configured. Please run install script to set up your API key.');
     }
 }
