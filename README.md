@@ -26,7 +26,7 @@
 
 ### Linux / macOS
 ```bash
-git clone https://github.com/USERNAME/chikochat.git
+git clone https://github.com/ChikoDoe/chikochat.git
 cd chikochat
 chmod +x install.sh
 ./install.sh
